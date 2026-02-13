@@ -53,7 +53,7 @@ class Renderer {
     this.initialData = data;
     // 如果已经有客户端连接，立即渲染
     if (this.websocketServer && this.websocketServer.getClientCount() > 0) {
-      this.render(Runtime.app.data);
+      this.render(data);
     }
   }
 
@@ -123,13 +123,19 @@ class Renderer {
     // 启动 WebSocket 服务器
     this.websocketServer = new websocketPackage.WebSocketServer(this.wsPort);
     
-    // 注册客户端连接事件处理器
+    // 注册客户端连接事件处理器 - 修复推送逻辑
     this.websocketServer.registerClientConnectedHandler((ws, payload) => {
-      console.log('[Renderer] WebSocket client connected, checking for initial data');
-      if (this.initialData) {
-        console.log('[Renderer] Rendering initial data after WebSocket connection');
-        this.render(this.initialData);
-      }
+      console.log('[Renderer] WebSocket client connected, sending initial render data');
+      
+      // 准备初始数据
+      const initialData = this.initialData || { 
+        count: 0, 
+        message: 'Hello MiniApp!',
+        items: ['Item 1', 'Item 2', 'Item 3']
+      };
+      
+      // 立即渲染并推送
+      this.render(initialData);
     });
     
     // 注册消息处理器
@@ -152,12 +158,12 @@ class Renderer {
         // 通过bridge转发方法调用请求
         if (this.bridge && typeof this.bridge.sendToJS === 'function') {
           this.bridge.sendToJS('callMethod', { methodName, args });
-          // 发送确认响应
+          // 发送确认响应 - 构建响应对象并直接发送
           const response = websocketPackage.WebSocketProtocol.buildMethodCallResponse(
             true, 
             methodName
           );
-          ws.send(JSON.stringify(response));
+          this.websocketServer._sendToClient(ws, response);
         } else {
           const response = websocketPackage.WebSocketProtocol.buildMethodCallResponse(
             false, 
@@ -165,8 +171,26 @@ class Renderer {
             null, 
             'Bridge not available'
           );
-          ws.send(JSON.stringify(response));
+          this.websocketServer._sendToClient(ws, response);
         }
+      }
+    );
+
+    // 注册获取组件信息的处理器
+    this.websocketServer.registerHandler(
+      websocketPackage.WebSocketProtocol.MESSAGE_TYPES.GET_COMPONENT_INFO,
+      (ws, payload) => {
+        console.log('[Renderer] Received get component info request:', payload);
+        // 这里可以处理获取组件信息的请求
+      }
+    );
+
+    // 注册组件信息响应处理器
+    this.websocketServer.registerHandler(
+      websocketPackage.WebSocketProtocol.MESSAGE_TYPES.COMPONENT_INFO_RESPONSE,
+      (ws, payload) => {
+        console.log('[Renderer] Received component info response:', payload);
+        // 这里可以处理组件信息响应
       }
     );
   }
@@ -183,22 +207,47 @@ class Renderer {
     // 保存当前数据
     this.currentData = data;
     
+    // 调试：打印传入的数据结构
+    console.log('[Renderer] Received data for rendering:', JSON.stringify(data, null, 2));
+    
     // 将模板与数据结合生成最终 HTML
     const html = this._renderTemplate(this.template, data || {});
     // 调试：打印渲染后的 HTML 以便本地查看
     console.log('[Renderer] rendered HTML:\n', html);
     
     // 构建渲染消息
-    const message = websocketPackage.WebSocketProtocol.buildRenderMessage(html, data);
+    const message = {
+      type: 'render',
+      payload: { html, data },
+      timestamp: Date.now()
+    };
 
-    // 如果没有浏览器客户端连接，回退到控制台输出
-    if (this.websocketServer.getClientCount() === 0) {
-      console.log('[Renderer] no browser clients, fallback to console:\n', JSON.stringify(message));
+    // 检查WebSocket服务器状态
+    if (!this.websocketServer) {
+      console.log('[Renderer] WebSocket server not initialized, cannot send render data');
       return;
     }
 
+    // 获取当前连接的客户端数量
+    const clientCount = this.websocketServer.getClientCount();
+    console.log(`[Renderer] Broadcasting to ${clientCount} WebSocket clients`);
+
     // 向所有已连接的 WebSocket 客户端推送数据
     this.websocketServer.broadcast(message);
+    
+    // 同时通过SSE向浏览器推送更新（如果有的话）
+    if (this.clients && this.clients.size > 0) {
+      const ssePayload = JSON.stringify({ html, data });
+      for (const res of this.clients) {
+        try {
+          res.write(`data: ${ssePayload}\n\n`);
+        } catch (e) {
+          this.clients.delete(res);
+        }
+      }
+    } else {
+      console.log('[Renderer] No SSE clients, using WebSocket only');
+    }
   }
 
   /**
@@ -309,10 +358,16 @@ class Renderer {
       }).join('');
     }
 
+    // 自定义组件处理
+    if (this._isCustomComponent(node.tag)) {
+      return this._renderCustomComponent(node, ctx);
+    }
+
     // 普通元素渲染：先渲染子节点，再根据 tagMap 转换标签并组装属性
     const inner = node.children.map(c => this._renderNode(c, ctx)).join('');
     const tag = node.tag;
-    const tagMap = { view: 'div', text: 'span' };
+    // 添加scroll-view支持，映射为Web Component
+    const tagMap = { view: 'div', text: 'span', 'scroll-view': 'scroll-view' };
     const htmlTag = tagMap[tag] || tag;
 
     // 构建属性字符串，排除指令属性并做 HTML 转义
@@ -329,7 +384,199 @@ class Renderer {
       attrPairs.push(`${outName}="${escapeHtml(v)}"`);
     }
     const attrString = attrPairs.length ? ' ' + attrPairs.join(' ') : '';
+    
+    // 为scroll-view添加默认滚动样式
+    if (tag === 'scroll-view') {
+      const scrollStyle = 'display: block; height: 100%; width: 100%;';
+      const existingStyle = nodeAttrs.style || '';
+      const combinedStyle = existingStyle ? `${existingStyle}; ${scrollStyle}` : scrollStyle;
+      return `<${htmlTag}${attrString} style="${combinedStyle}">${inner}</${htmlTag}>`;
+    }
+    
     return `<${htmlTag}${attrString}>${inner}</${htmlTag}>`;
+  }
+
+  /**
+   * 渲染自定义组件
+   */
+  _renderCustomComponent(node, ctx) {
+    const tag = node.tag;
+    const inner = node.children.map(c => this._renderNode(c, ctx)).join('');
+    
+    // 构建属性字符串
+    const directiveKeys = new Set(['a:if','a:for','a:for-item','a:for-index']);
+    const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const nodeAttrs = node.attrs || {};
+    const attrPairs = [];
+    
+    for (const k of Object.keys(nodeAttrs)) {
+      if (!nodeAttrs.hasOwnProperty(k)) continue;
+      if (directiveKeys.has(k)) continue;
+      const v = nodeAttrs[k];
+      if (v == null || v === '') continue;
+      const outName = k.indexOf(':') !== -1 ? k.split(':').pop() : k;
+      attrPairs.push(`${outName}="${escapeHtml(v)}"`);
+    }
+    
+    const attrString = attrPairs.length ? ' ' + attrPairs.join(' ') : '';
+    
+    // 为组件添加唯一标识和ref信息
+    const ref = nodeAttrs.ref || `comp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const idAttr = `id="${ref}"`;
+    const refAttr = `data-ref="${ref}"`;
+    
+    // 针对view组件的特殊处理
+    if (tag === 'view') {
+      // 注册view组件实例到Bridge
+      this.bridge.registerComponentInstance(ref, {
+        type: tag,
+        ref: ref,
+        // 使用BaseMiniAppComponent的标准方法
+        getInstanceInfo: () => {
+          console.log(`[Renderer] Get instance info for view component ${ref}`);
+          return {
+            instanceId: ref,
+            ref: ref,
+            tagName: 'view',
+            attributes: nodeAttrs
+          };
+        },
+        addClass: (className) => {
+          console.log(`[Renderer] Add class ${className} to view component ${ref}`);
+          // 通过WebSocket发送指令到前端
+          const message = {
+            type: 'component_method_call',
+            payload: {
+              ref: ref,
+              method: 'addClass',
+              args: [className]
+            }
+          };
+          this.websocketServer.broadcast(message);
+        },
+        removeClass: (className) => {
+          console.log(`[Renderer] Remove class ${className} from view component ${ref}`);
+          const message = {
+            type: 'component_method_call',
+            payload: {
+              ref: ref,
+              method: 'removeClass',
+              args: [className]
+            }
+          };
+          this.websocketServer.broadcast(message);
+        },
+        hasClass: (className) => {
+          console.log(`[Renderer] Check class ${className} in view component ${ref}`);
+          const message = {
+            type: 'component_method_call',
+            payload: {
+              ref: ref,
+              method: 'hasClass',
+              args: [className]
+            }
+          };
+          this.websocketServer.broadcast(message);
+          return false; // 默认返回值
+        },
+        toggleClass: (className) => {
+          console.log(`[Renderer] Toggle class ${className} in view component ${ref}`);
+          const message = {
+            type: 'component_method_call',
+            payload: {
+              ref: ref,
+              method: 'toggleClass',
+              args: [className]
+            }
+          };
+          this.websocketServer.broadcast(message);
+        }
+      });
+      
+      // 为view添加默认样式
+      const defaultStyle = 'display: block;';
+      const existingStyle = nodeAttrs.style || '';
+      const combinedStyle = existingStyle ? `${existingStyle}; ${defaultStyle}` : defaultStyle;
+      
+      return `<${tag} ${idAttr} ${refAttr} ${attrString} style="${combinedStyle}">${inner}</${tag}>`;
+    }
+    
+    // 针对scroll-view的特殊处理
+    if (tag === 'scroll-view') {
+      // 注册scroll-view组件实例到Bridge
+      this.bridge.registerComponentInstance(ref, {
+        type: tag,
+        ref: ref,
+        scrollTo: (...args) => {
+          console.log(`[Renderer] Scroll component ${ref} to:`, ...args);
+          // 通过WebSocket发送滚动指令到前端，动态传递所有参数
+          const scrollMessage = websocketPackage.WebSocketProtocol.MessageBuilder.componentMethodCall(
+            ref,
+            'scrollTo',
+            args
+          );
+          this.websocketServer.broadcast(scrollMessage);
+        },
+        scrollToTop: (position) => {
+          console.log(`[Renderer] Scroll component ${ref} to top:`, position);
+          const scrollMessage = websocketPackage.WebSocketProtocol.MessageBuilder.componentMethodCall(
+            ref,
+            'scrollToTop',
+            [position]
+          );
+          this.websocketServer.broadcast(scrollMessage);
+        },
+        scrollToLeft: (position) => {
+          console.log(`[Renderer] Scroll component ${ref} to left:`, position);
+          const scrollMessage = {
+            type: 'component_method_call',
+            payload: {
+              ref: ref,
+              method: 'scrollToLeft',
+              args: [position]
+            }
+          };
+          this.websocketServer.broadcast(scrollMessage);
+        },
+        getScrollInfo: () => {
+          console.log(`[Renderer] Get scroll info for component ${ref}`);
+          // 请求前端返回滚动信息
+          const requestMessage = {
+            type: 'get_component_info',
+            payload: {
+              ref: ref,
+              method: 'getScrollInfo'
+            }
+          };
+          this.websocketServer.broadcast(requestMessage);
+          return { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 };
+        }
+      });
+      
+      // 为scroll-view添加默认样式
+      const defaultStyle = 'display: block; height: 300px; width: 100%;';
+      const existingStyle = nodeAttrs.style || '';
+      const combinedStyle = existingStyle ? `${existingStyle}; ${defaultStyle}` : defaultStyle;
+      
+      return `<${tag} ${idAttr} ${refAttr} ${attrString} style="${combinedStyle}">${inner}</${tag}>`;
+    }
+    
+    // 其他自定义组件的通用处理
+    this.bridge.registerComponentInstance(ref, {
+      type: tag,
+      ref: ref,
+      // 这里可以添加组件的具体方法
+      scrollTo: (options) => {
+        console.log(`[Renderer] Scroll component ${ref} to:`, options);
+        // 实际的滚动实现会在这里
+      },
+      getScrollInfo: () => {
+        console.log(`[Renderer] Get scroll info for component ${ref}`);
+        return { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 };
+      }
+    });
+    
+    return `<${tag} ${idAttr} ${refAttr} ${attrString}>${inner}</${tag}>`;
   }
 
   /**
@@ -372,6 +619,14 @@ class Renderer {
     };
     console.log("nodesRoot",nodesRoot)
     return nodesRoot.map(convert);
+  }
+
+  /**
+   * 判断是否为自定义组件
+   */
+  _isCustomComponent(tag) {
+    const customComponents = ['view', 'scroll-view', 'swiper', 'picker'];
+    return customComponents.includes(tag);
   }
 }
 

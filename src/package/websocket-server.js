@@ -77,15 +77,28 @@ class WebSocketServer {
    */
   _handleMessage(ws, message) {
     try {
-      const data = JSON.parse(message);
-      const { type, payload } = data;
+      // 支持字符串和Buffer类型的消息
+      const messageStr = message instanceof Buffer ? message.toString() : message;
+      const data = JSON.parse(messageStr);
+      
+      // 验证消息基本结构
+      if (!data || typeof data !== 'object') {
+        throw new Error('Message must be an object');
+      }
+      
+      const { type, payload, timestamp } = data;
+      
+      // 验证必要字段
+      if (!type || typeof type !== 'string') {
+        throw new Error('Message must have a valid "type" field');
+      }
       
       console.log(`[WebSocketServer] Received message type: ${type}`);
       
       // 查找对应的处理器
       const handler = this.messageHandlers.get(type);
       if (handler) {
-        handler(ws, payload);
+        handler(ws, payload, timestamp);
       } else {
         console.warn(`[WebSocketServer] No handler for message type: ${type}`);
         this._sendToClient(ws, {
@@ -95,9 +108,14 @@ class WebSocketServer {
       }
     } catch (error) {
       console.error('[WebSocketServer] Error parsing message:', error);
+      console.error('[WebSocketServer] Raw message:', message);
       this._sendToClient(ws, {
         type: 'error',
-        payload: { message: 'Invalid message format' }
+        payload: { 
+          message: 'Invalid message format',
+          error: error.message,
+          timestamp: Date.now()
+        }
       });
     }
   }

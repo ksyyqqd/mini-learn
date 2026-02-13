@@ -28,7 +28,8 @@ bridge.on('toJS', (payload) => {
     // 调用runtime中App对象的对应方法
     if (runtime.app && typeof runtime.app[methodName] === 'function') {
       try {
-        runtime.app[methodName].call(runtime.app, args);
+        // 修复：使用apply正确展开参数数组
+        runtime.app[methodName].apply(runtime.app, args);
         console.log(`[Host] Method ${methodName} executed successfully`);
       } catch (error) {
         console.error(`[Host] Error executing method ${methodName}:`, error);

@@ -1,16 +1,33 @@
 <view class="container">
   <h1>MiniApp Counter</h1>
   <view class="counter">
-    <strong>Count: </strong><text>{{data.count}}</text>
+    <strong>Count: </strong><text>{{count}}</text>
   </view>
-<button onclick="handleUpdate">点击更新计数</button>
-  <view class="even" a:if="{{data.count % 2 === 0}}">
+  <button onTap="handleUpdate">点击更新计数</button>
+  <view class="even" a:if="{{count % 2 === 0}}">
     <p>当前为偶数</p>
   </view>
 
   <ul>
-    <li class="item" a:for="{{data.count}}" a:for-item="item" a:for-index="idx">项 {{idx}}: {{item}}</li>
+    <li class="item" a:for="{{count}}" a:for-item="item" a:for-index="idx">项 {{idx}}: {{item}}</li>
   </ul>
+  
+  <!-- ScrollView 示例 -->
+  <view class="scroll-section">
+    <h2>ScrollView 示例</h2>
+    <button onTap="loadScrollViewDemo">加载ScrollView示例</button>
+    
+    <!-- 滚动控制按钮 -->
+    <view class="scroll-controls" style="margin: 10px 0;">
+      <button onTap="scrollToTop" style="margin-right: 10px;">滚动到顶部</button>
+      <button onTap="scrollToBottom" style="margin-right: 10px;">滚动到底部</button>
+      <button onTap="getScrollViewInfo">获取滚动信息</button>
+    </view>
+    
+    <scroll-view scroll-y="true" style="height: 200px; margin-top: 10px; border: 1px solid #ccc;" ref="scrollView1">
+      <view style="height:100px" class="scroll-item" a:for="{{items}}" a:for-item="item" a:for-index="index">
+        <text>滚动项 {{index}}: {{item}}</text>
+      </view>
+    </scroll-view>
+  </view>
 </view>
-
-

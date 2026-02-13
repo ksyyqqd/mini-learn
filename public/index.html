@@ -1,58 +1,125 @@
-<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>MiniApp Renderer</title>
-    <link rel="stylesheet" href="/app.css" />
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MiniApp Renderer</title>
+  <link rel="stylesheet" href="/app.css">
+  <!-- 引入基础组件类 -->
+  <!-- <script src="/components/base-component.js" type="module"></script> -->
+  <!-- 引入Web Components -->
+  <script src="/components/scroll-view.js" type="module"></script>
+  
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      margin: 0;
+      padding: 0;
+    }
+    
+    .container {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    
+    header {
+      padding: 16px;
+      background: #f8f9fa;
+      border-bottom: 1px solid #e9ecef;
+    }
+    
+    main {
+      flex: 1;
+      display: flex;
+      padding: 16px;
+      gap: 16px;
+      overflow: hidden;
+    }
+    
+    .panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    
+    .render-area, .data-display {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      background: #f6f8fa;
+      padding: 12px;
+      border-radius: 6px;
+    }
+    
+    pre {
+      background: #f6f8fa;
+      padding: 12px;
+      border-radius: 6px;
+      overflow: auto;
+    }
+    
+    button {
+      padding: 8px 16px;
+      margin: 4px;
+      cursor: pointer;
+    }
+    
+    .status {
+      padding: 8px;
+      border-radius: 4px;
+      margin-bottom: 16px;
+    }
+    
+    .connected {
+      background: #d4edda;
+      color: #155724;
+    }
+    
+    .disconnected {
+      background: #f8d7da;
+      color: #721c24;
+    }
+    
+    .reconnecting {
+      background: #fff3cd;
+      color: #856404;
+    }
+    
+    footer {
+      padding: 16px;
+      background: #f8f9fa;
+      border-top: 1px solid #e9ecef;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>MiniApp Renderer</h1>
+      <div id="connection-status" class="status disconnected">WebSocket: Disconnected</div>
+    </header>
+    
+    <main>
+      <div class="panel">
+        <h2>Render Output</h2>
+        <div id="render" class="render-area">(waiting...)</div>
+      </div>
+      
+      <div class="panel">
+        <h2>Data State</h2>
+        <pre id="data" class="data-display">(waiting...)</pre>
+      </div>
+    </main>
+    
+    <footer>
+      <h3>Console</h3>
+      <pre id="app-console" class="console">(waiting...)</pre>
+    </footer>
+  </div>
 
-    <style>
-      body {
-        font-family: system-ui, sans-serif;
-        padding: 16px;
-      }
-      pre {
-        background: #f6f8fa;
-        padding: 12px;
-        border-radius: 6px;
-      }
-      button {
-        padding: 8px 16px;
-        margin: 4px;
-        cursor: pointer;
-      }
-      .status {
-        padding: 8px;
-        border-radius: 4px;
-        margin-bottom: 16px;
-      }
-      .connected {
-        background: #d4edda;
-        color: #155724;
-      }
-      .disconnected {
-        background: #f8d7da;
-        color: #721c24;
-      }
-      .reconnecting {
-        background: #fff3cd;
-        color: #856404;
-      }
-    </style>
-  </head>
-  <body>
-    <h1>MiniApp Renderer (Browser)</h1>
-    <div id="connection-status" class="status disconnected">
-      WebSocket: Disconnected
-    </div>
-    <h2>Rendered Output</h2>
-    <div id="render">(waiting...)</div>
-
-    <h2>Raw Data</h2>
-    <pre id="data">(waiting...)</pre>
-
-    <h2>App Console</h2>
-    <pre id="app-console">(waiting...)</pre>
-  </body>
   <script src="/websocket-client.js"></script>
   <script src="/index.js"></script>
+</body>
 </html>
